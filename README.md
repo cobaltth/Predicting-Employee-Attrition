@@ -42,15 +42,15 @@ python ..\get_data.py playground-series-s6e12   # -> C:\kaggle\playground-series
 ```
 ```powershell
 python tools/build_kaggle.py xgb --args "--max_rows 20000" --tag smoke --push   # 빠른 테스트
-python tools/build_kaggle.py lgb --push
-python tools/build_kaggle.py xgb --push
-python tools/build_kaggle.py cat --push
+python tools/build_kaggle.py lgb --push --args "--lr 0.03 --max_depth 2 --num_leaves 4 --min_child_samples 500 --max_bin 1023 --colsample 0.35 --reg_alpha 1 --reg_lambda 30 --cat_smooth 30 --cat_l2 20 --rounds 15000 --fe teall+count+nbsum"
+python tools/build_kaggle.py xgb --push --args "--lr 0.03 --max_depth 3 --min_child_weight 20 --colsample 0.35 --subsample 0.8 --reg_alpha 1 --reg_lambda 30 --max_bin 1024 --rounds 20000 --fe teall+count+nbsum"
+python tools/build_kaggle.py cat --push --args "--lr 0.05 --depth 4 --l2 10 --border_count 1024 --rounds 20000 --fe teall+count+nbsum"
 python tools/build_kaggle.py mlp --args "--rounds 12 --early_stop 12 --dropout 0.3 --n_bins 64 --d_num 24 --seeds 5" --push
-python tools/build_kaggle.py blend --push        # 네 학습 커널이 끝난 뒤
+python tools/build_kaggle.py blend --push --args=--equal   # 네 학습 커널이 끝난 뒤 (v5: 균등 순위 평균)
 kaggle kernels output kimth1106/s6e12-<m> -p C:\kaggle\playground-series-s6e12\outputs\<m>
 ```
 LightGBM은 GPU 이득이 없어 CPU 커널(GPU 할당량 안 씀). GPU 커널은 대기열 때문에 실제 소요 시간이 더 길 수 있음.
-블렌드: 확률 평균 / 순위 평균 각각 simplex 격자(0.05 -> 0.01)로 탐색, 4-fold로 가중치를 찾고 나머지 1-fold로 평가해 과적합 확인.
+블렌드: `--equal`이면 순위 평균 균등 가중치만 계산(v5). 없으면 확률 평균 / 순위 평균 각각 simplex 격자(0.05 -> 0.01)로 탐색, 4-fold로 가중치를 찾고 나머지 1-fold로 평가해 과적합 확인.
 
 | 모델 | 설정 | CV AUC | 학습 시간 |
 |---|---|---|---|
@@ -64,14 +64,21 @@ LightGBM은 GPU 이득이 없어 CPU 커널(GPU 할당량 안 씀). GPU 커널�
 | **blend v3** | 확률 평균, lgb 0.05 / xgb 0.34 / cat 0.61 | **0.83614** | 블렌드 커널 약 5분 |
 | mlp v2 | GPU, PLE 64 bins, dropout 0.3, 12 epoch, seed 5개 평균 | 0.83597 ± 0.00050 | 498초 |
 | **blend v4** | 확률 평균, lgb 0.00 / xgb 0.22 / cat 0.38 / mlp 0.40 | **0.83635** | 블렌드 커널 약 38분 |
+| lgb v5 | CPU, lr 0.03, depth 2 / leaves 4, min_child 500, max_bin 1023, colsample 0.35, L1 1 / L2 30, teall+count+nbsum | 0.83649 ± 0.00059 | 2258초 |
+| xgb v5 | GPU, lr 0.03, depth 3, min_child_weight 20, colsample 0.35, L1 1 / L2 30, max_bin 1024, teall+count+nbsum | 0.83655 ± 0.00056 | 150초 |
+| cat v5 | GPU, lr 0.05, depth 4, l2 10, border_count 1024, teall+count+nbsum | 0.83631 ± 0.00059 | 406초 |
+| **blend v5** | 순위 평균 균등 (lgb v5 / xgb v5 / cat v5 / mlp v2 각 0.25) | **0.83677** | 블렌드 커널 1분 미만 |
 
 v3 = learning rate 비교 결과로 모델별 lr만 바꾼 버전 (커널 version 3, 출력 `outputs\v3\<m>`).
 단일 모델은 올랐지만(lgb +0.0004, xgb +0.0003, cat +0.0001) 세 모델 OOF 상관이 0.995 이상이라 blend는 +0.00003에 그침.
 held-out fold 5개 모두 blend > 단일 최고 모델.
 
-v4 = v3 GBM 3개 + mlp v2 (blend 커널 version 4, 출력 `outputs4lend`). blend +0.00021.
+v4 = v3 GBM 3개 + mlp v2 (blend 커널 version 4, 출력 `outputs\v4\blend`). blend +0.00021.
 held-out fold 5개 모두 blend > 균등 가중 > 단일 최고, fold별 가중치도 xgb 0.19~0.24 / cat 0.36~0.40 / mlp 0.38~0.41로 안정적.
 모델이 4개라 simplex 탐색이 길어져 커널 시간이 5분 -> 38분으로 늘어남.
+
+v5 = 얕은 트리 + 값별 TE로 GBM 3개를 다시 학습(커널 version 4, 출력 `outputs\v5\<m>`) + mlp v2, 순위 균등 평균(blend 커널 version 5).
+CV는 실험 결과와 같음(아래 "얕은 트리" 절). blend +0.00042, held-out fold 5개 모두 blend > 단일 최고 (+0.00017~0.00026).
 
 ## wandb 학습 곡선 (`tools/log_wandb.py`)
 학습 커널은 매 반복의 train/valid logloss·AUC를 `curves_<m>.json`에, 블렌드 커널은 fold별 모델·앙상블 valid 지표를
@@ -227,6 +234,7 @@ seed 평균 효과가 커서 단독 CV가 cat(0.83596)과 거의 같아졌고, b
 | 2026-12-01 | blend v1 | 0.83611 | 0.83726 | 37 / 73 (1위 0.83843) |
 | 2026-12-04 | blend v3 (lgb/xgb lr 0.01, cat lr 0.02) | 0.83614 | 0.83731 | 332 / 573, 동점 4팀 (1위 0.83945) |
 | 2026-12-08 | blend v4 (v3 GBM + mlp v2, xgb 0.22 / cat 0.38 / mlp 0.40) | 0.83635 | 0.83748 | 550 / 1079, 동점 5팀 (1위 0.83945, 상위 10% 0.8389) |
+| 2026-12-12 | blend v5 (얕은 lgb/xgb/cat + teall+count+nbsum, mlp v2, 순위 균등 평균) | 0.83677 | 0.83820 | 586 / 1543, 동점 9팀 (1위 0.83945, 상위 10% 0.83896) |
 
 ## 제출
 ```powershell
