@@ -1,0 +1,18 @@
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Kaggle data & outputs (never commit)
+data/*
+!data/.gitkeep
+outputs/*
+!outputs/.gitkeep
+*.zip
+
+# secrets
+kaggle.json
+.env
+
+# copies of src/*.py made right before kaggle kernels push
+kaggle_job/*/*.py

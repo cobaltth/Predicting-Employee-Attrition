@@ -1,0 +1,20 @@
+{
+  "id": "kimth1106/s6e12-blend",
+  "title": "s6e12-blend",
+  "code_file": "blend.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_internet": false,
+  "competition_sources": [
+    "playground-series-s6e12"
+  ],
+  "kernel_sources": [
+    "kimth1106/s6e12-lgb",
+    "kimth1106/s6e12-xgb",
+    "kimth1106/s6e12-cat",
+    "kimth1106/s6e12-mlp"
+  ],
+  "dataset_sources": []
+}

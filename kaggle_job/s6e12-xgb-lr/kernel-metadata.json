@@ -1,0 +1,14 @@
+{
+  "id": "kimth1106/s6e12-xgb-lr",
+  "title": "s6e12-xgb-lr",
+  "code_file": "train_xgb.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": false,
+  "competition_sources": [
+    "playground-series-s6e12"
+  ],
+  "kernel_sources": []
+}

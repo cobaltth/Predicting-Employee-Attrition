@@ -1,0 +1,14 @@
+{
+  "id": "kimth1106/s6e12-lgb-lr",
+  "title": "s6e12-lgb-lr",
+  "code_file": "train_lgb.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_internet": false,
+  "competition_sources": [
+    "playground-series-s6e12"
+  ],
+  "kernel_sources": []
+}
