@@ -3,6 +3,7 @@
     python src/blend.py                          # models lgb xgb cat mlp
     python src/blend.py --models lgb cat
     python src/blend.py --equal                  # plain rank average, no weight search
+    python src/blend.py --models lgb xgb cat mlp glm --weights glm=0.1   # fixed weight for glm, rest share 0.9 equally
 Inputs: oof_<m>.csv / test_<m>.csv for each model
     Kaggle: anywhere under /kaggle/input (outputs of the training kernels, via kernel_sources)
     local : C:\\kaggle\\<comp>\\outputs\\<m>\\
@@ -84,6 +85,8 @@ def main():
     ap.add_argument("--equal", action="store_true",
                     help="equal-weight rank average instead of the weight search (fast; best when members are "
                          "about equally strong)")
+    ap.add_argument("--weights", nargs="+", metavar="MODEL=W", default=[],
+                    help="fixed rank-average weights for these models; the other models share the rest equally")
     a = ap.parse_args()
 
     oof, test = None, None
@@ -114,11 +117,18 @@ def main():
     P_rank = np.column_stack([to_rank(P_raw[:, i]) for i in range(len(a.models))])
     T_rank = np.column_stack([to_rank(T_raw[:, i]) for i in range(len(a.models))])
     eq = np.full(len(a.models), 1 / len(a.models))
+    if a.weights:  # fixed weights replace the equal ones (rank average, no search)
+        fixed = {k: float(v) for k, v in (x.split("=") for x in a.weights)}
+        assert set(fixed) <= set(a.models) and sum(fixed.values()) < 1, fixed
+        rest = (1 - sum(fixed.values())) / (len(a.models) - len(fixed))
+        eq = np.array([fixed.get(m, rest) for m in a.models])
+        a.equal = True
+        print(f"fixed weights {dict(zip(a.models, eq.round(4).tolist()))}")
 
     if a.equal:
         res["methods"]["rank"] = {"weights": dict(zip(a.models, eq.round(4).tolist())), "oof_auc": roc_auc_score(y, P_rank @ eq),
                                   "equal_weight_auc": roc_auc_score(y, P_rank @ eq)}
-        print(f"[rank] equal weights: OOF AUC {res['methods']['rank']['oof_auc']:.5f}", flush=True)
+        print(f"[rank] fixed/equal weights: OOF AUC {res['methods']['rank']['oof_auc']:.5f}", flush=True)
     for method, P in () if a.equal else (("prob", P_raw), ("rank", P_rank)):
         w, s = search(P, y)
         res["methods"][method] = {"weights": dict(zip(a.models, w.round(2).tolist())), "oof_auc": s,

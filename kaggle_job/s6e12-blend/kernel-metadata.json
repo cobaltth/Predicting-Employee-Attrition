@@ -14,7 +14,8 @@
     "kimth1106/s6e12-lgb",
     "kimth1106/s6e12-xgb",
     "kimth1106/s6e12-cat",
-    "kimth1106/s6e12-mlp"
+    "kimth1106/s6e12-mlp",
+    "kimth1106/s6e12-glm"
   ],
   "dataset_sources": []
 }

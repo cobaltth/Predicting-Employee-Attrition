@@ -1,0 +1,17 @@
+{
+  "id": "kimth1106/s6e12-glm-fe",
+  "title": "s6e12-glm-fe",
+  "code_file": "train_glm.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_internet": false,
+  "competition_sources": [
+    "playground-series-s6e12"
+  ],
+  "kernel_sources": [],
+  "dataset_sources": [
+    "uditjain13/employee-attrition-and-hr-analytics-2026"
+  ]
+}

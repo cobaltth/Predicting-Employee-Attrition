@@ -4,6 +4,7 @@
     python src/train_xgb.py --max_rows 20000 --device cpu
     python src/train_xgb.py --only_fold 0 --lrs 0.01 0.05 0.1 --out lr-sweep   # learning-rate sweep
     python src/train_xgb.py --depths 2 3 --fe teall+count+nbsum ...           # shallow trees + exact-value TE
+    python src/train_xgb.py ... --runs base te_smooth=5 reg_lambda=100        # one-at-a-time parameter sweep
 Categorical columns go in as pandas `category` (enable_categorical=True), no one-hot needed.
 """
 import argparse
@@ -11,7 +12,7 @@ import argparse
 import numpy as np
 import xgboost as xgb
 
-from common import base_args, run_cv, variants  # >>> local only
+from common import base_args, expand_runs, run_cv  # >>> local only
 # >>> inline common
 
 
@@ -28,7 +29,7 @@ def main():
     ap.add_argument("--max_bin", type=int, default=256)
     a = ap.parse_args()
     print(f"xgboost {xgb.__version__}, device {a.device}", flush=True)
-    for b in variants(a):
+    for b in expand_runs(a):
         train_one(b)
 
 

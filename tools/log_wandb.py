@@ -154,28 +154,38 @@ def log_sweep(project, exp, sweep_dir: Path):
     print(df.to_string(index=False))
 
 
-def log_fe(project, exp, fe_dir: Path):
+def log_fe(project, exp, fe_dir: Path, ref: str = "base"):
     """Feature-engineering experiment (full 5-fold CV per feature set, one subfolder each).
     One run per feature set with fold-averaged learning curves, plus a summary run comparing CV AUC,
     the change vs "base" and in how many folds each set beat base."""
     res = {}
     for f in sorted(fe_dir.glob("*/results.json")):
         res[f.parent.name] = (json.loads(f.read_text()), json.loads(next(f.parent.glob("curves_*.json")).read_text()))
-    if "base" not in res:
-        sys.exit(f"no base/results.json under {fe_dir}")
-    base_folds = [x["auc"] for x in res["base"][0]["folds"]]
+    if ref not in res:
+        sys.exit(f"no {ref}/results.json under {fe_dir}")
+    base_folds = [x["auc"] for x in res[ref][0]["folds"]]
+    try:  # a rerun after a network failure skips the runs that already reached the server
+        api = wandb.Api()
+        done = {r.name for r in api.runs(f"{api.default_entity}/{project}") if r.state == "finished"}
+    except Exception:
+        done = set()
     rows = []
     for fe, (r, curves) in res.items():
         folds = [x["auc"] for x in r["folds"]]
         diffs = [a - b for a, b in zip(folds, base_folds)]
         row = {"fe": fe, "model": r["model"], "n_features": r.get("n_features"), "cv_auc": r["cv_auc"],
-               "cv_logloss": r["cv_logloss"], "delta_vs_base": r["cv_auc"] - res["base"][0]["cv_auc"],
+               "cv_logloss": r["cv_logloss"], "delta_vs_base": r["cv_auc"] - res[ref][0]["cv_auc"],
                "folds_better": sum(d > 0 for d in diffs), "fold_std": float(pd.Series(folds).std(ddof=0)),
                "mean_best_iter": float(pd.Series([x["best_iter"] for x in r["folds"]]).mean()),
                "train_sec": r["total_sec"], **{f"auc_f{i}": a for i, a in enumerate(folds)}}
+        rows.append(row)
+        if f"{r['model']} {fe}" in done:
+            print(f"  {r['model']} {fe}: already logged, skipped")
+            continue
         run = wandb.init(project=project, group=r["model"], job_type=r["model"], name=f"{r['model']} {fe}",
                          tags=[exp, r["model"], fe], reinit="finish_previous",
-                         config={"model": r["model"], "fe": fe, **r["params"]})
+                         config={"model": r["model"], "fe": fe, **r["params"]},
+                         settings=wandb.Settings(init_timeout=300))
         # fold-averaged curves up to the shortest fold (each fold stops early at a different iteration)
         n = min(len(c["step"]) for c in curves.values())
         mean = pd.DataFrame({METRICS[m]: pd.DataFrame({k: c[m][:n] for k, c in curves.items()}).mean(axis=1)
@@ -184,14 +194,13 @@ def log_fe(project, exp, fe_dir: Path):
             run.log(vals, step=i + 1)
         run.summary.update(row)
         run.finish()
-        rows.append(row)
 
     df = pd.DataFrame(rows).sort_values("cv_auc", ascending=False)
     run = wandb.init(project=project, group="summary", job_type="summary", name=f"{exp} summary",
                      tags=[exp, "summary"], reinit="finish_previous")
     run.log({"results": wandb.Table(dataframe=df)})
-    for col, title in (("cv_auc", "CV AUC by feature set"), ("delta_vs_base", "CV AUC change vs base"),
-                       ("folds_better", "folds (of 5) better than base")):
+    for col, title in (("cv_auc", "CV AUC by feature set"), ("delta_vs_base", f"CV AUC change vs {ref}"),
+                       ("folds_better", f"folds (of 5) better than {ref}")):
         run.log({col: wandb.plot.bar(wandb.Table(dataframe=df[["fe", col]]), "fe", col, title=title)})
     print(f"  summary: {run.url}")
     run.finish()
@@ -206,6 +215,7 @@ def main():
                                                "(e.g. C:\\kaggle\\<comp>\\outputs\\lr-sweep)")
     ap.add_argument("--fe_dir", type=Path, help="folder with one subfolder per feature set (base, te, ...), "
                                                 "each holding results.json + curves_<m>.json")
+    ap.add_argument("--ref", default="base", help="--fe_dir: subfolder the others are compared with")
     ap.add_argument("--project", default=None,
                     help="default: s6e12-attrition, s6e12-lr-sweep with --sweep, s6e12-fe with --fe_dir")
     ap.add_argument("--models", nargs="+", default=["lgb", "xgb", "cat"])
@@ -217,7 +227,7 @@ def main():
         log_sweep(a.project or "s6e12-lr-sweep", a.exp, a.sweep)
         return
     if a.fe_dir:
-        log_fe(a.project or "s6e12-fe", a.exp, a.fe_dir)
+        log_fe(a.project or "s6e12-fe", a.exp, a.fe_dir, a.ref)
         return
     a.project = a.project or "s6e12-attrition"
     max_step = 0

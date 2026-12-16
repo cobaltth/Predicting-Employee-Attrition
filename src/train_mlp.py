@@ -3,6 +3,7 @@
     python src/train_mlp.py                           # full run (Kaggle GPU kernel)
     python src/train_mlp.py --max_rows 20000 --device cpu --rounds 3
     python src/train_mlp.py --presets base e12 e12_lr1e-3       # compare settings, one subfolder each
+    python src/train_mlp.py --rounds 12 --early_stop 12 --grid n_bins=64,128 d_num=24,32,48 dropout=0.2,0.3,0.4
 
 Inputs (all preprocessing is fitted on the training fold only):
   numeric features  -> PLE: each feature gets its own bin edges from its training-fold quantiles, plus a separate
@@ -18,6 +19,7 @@ Training: AdamW + one-cycle LR, BCE loss, early stopping on valid AUC (patience 
 """
 import argparse
 import copy
+import itertools
 import time
 
 import numpy as np
@@ -41,6 +43,7 @@ PRESETS = {
     "e12_bins16": dict(rounds=12, early_stop=12, n_bins=16),
     "e12_bins64": dict(rounds=12, early_stop=12, n_bins=64, d_num=24),
 }
+SHORT = {"n_bins": "bins", "d_num": "d", "dropout": "do", "weight_decay": "wd", "batch_size": "bs", "lr": "lr"}
 INT_AS_CAT = ["job_level", "stock_option_level", "performance_rating", "num_prior_companies"]
 
 
@@ -185,8 +188,26 @@ def main():
     ap.add_argument("--seeds", type=int, default=1, help="networks averaged per fold")
     ap.add_argument("--presets", nargs="+", choices=list(PRESETS),
                     help="run each named setting (see PRESETS) into its own output subfolder")
+    ap.add_argument("--grid", nargs="+", metavar="ARG=V1,V2",
+                    help="grid sweep: every combination, one subfolder each, e.g. n_bins=64,128 d_num=24,32 dropout=0.2,0.3")
     a = ap.parse_args()
     print(f"torch {torch.__version__}, cuda available {torch.cuda.is_available()}", flush=True)
+    if a.grid:
+        axes = []
+        for g in a.grid:
+            k, vals = g.split("=")
+            typ = type(getattr(a, k))
+            axes.append([(k, typ(v)) for v in vals.split(",")])
+        combos = list(itertools.product(*axes))
+        for i, combo in enumerate(combos):
+            b = copy.copy(a)
+            for k, v in combo:
+                setattr(b, k, v)
+            name = "_".join(f"{SHORT.get(k, k)}{v:g}" for k, v in combo)
+            b.fe_set, b.fe_name, b.fe_sub = set(), name, name
+            print(f"===== grid {i + 1}/{len(combos)}: {name}", flush=True)
+            train_one(b)
+        return
     if a.presets:
         for name in a.presets:
             b = copy.copy(a)

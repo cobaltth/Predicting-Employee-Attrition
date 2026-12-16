@@ -66,6 +66,9 @@ def load(max_rows: int = 0, seed: int = 42):
 #   teall  target encoding of every feature's exact value, however many distinct values it has
 #   nbsum  naive-Bayes style sums of the single-column encodings' log-odds (all of them, and the top 8);
 #          needs te or teall
+#   digit  target encoding of digit keys of every numeric column with > 12 values: integer part and first decimal
+#          of 1-decimal columns, tens and last digit of integer columns, plus hundreds/thousands/last two digits of
+#          monthly_income (see digit_cols). Shared effects across values, e.g. all x.0 values or all incomes 6xxx.
 #   combo  target encoding of the pairs of the top-5 features (burnout x engagement, ...)
 #   count  how often each feature value occurs in train+test (no target)
 #   orig   append the original dataset (5,000 rows the competition data was generated from) to every training
@@ -98,10 +101,32 @@ def add_counts(X: pd.DataFrame, Xt: pd.DataFrame, features):
             pd.concat([Xt.reset_index(drop=True), cnt.iloc[n:].reset_index(drop=True)], axis=1))
 
 
+def digit_cols(both: pd.DataFrame, features) -> dict:
+    """{"<col>__<part>": int array} digit keys of the numeric columns with more than 12 distinct values."""
+    out = {}
+    for c in features:
+        s = both[c]
+        if not pd.api.types.is_numeric_dtype(s) or isinstance(s.dtype, pd.CategoricalDtype) or s.nunique() <= 12:
+            continue
+        v = np.round(s.to_numpy(dtype=float) * 10).astype(np.int64)  # tenths (all values have <= 1 decimal)
+        if (v % 10 != 0).any():
+            out[f"{c}__int"], out[f"{c}__dec"] = v // 10, v % 10
+        else:
+            x = v // 10
+            out[f"{c}__tens"], out[f"{c}__last"] = x // 10, x % 10
+            if x.max() >= 1000:
+                out[f"{c}__hund"], out[f"{c}__thou"], out[f"{c}__last2"] = x // 100, x // 1000, x % 100
+    return out
+
+
 def te_keys(X: pd.DataFrame, Xt: pd.DataFrame, features, fe: set) -> dict:
     """{new column: (codes of train rows, codes of test rows)} for every target-encoded column/pair."""
     both = pd.concat([X[features], Xt[features]], ignore_index=True)
     keys = {}
+    if "digit" in fe:  # "__" in the name keeps them out of nb_sums (they repeat the exact-value encodings)
+        dig = digit_cols(both, features)
+        both = both.assign(**dig)
+        keys.update({f"te_{k}": [k] for k in dig})
     if "teall" in fe:
         keys.update({f"te_{c}": [c] for c in features})
     elif "te" in fe:
@@ -196,6 +221,25 @@ def variants(a):
                     b.fe_name = f"{fe}_d{d}"
                 b.fe_sub = b.fe_name if len(a.fe) * len(depths) > 1 else ""
                 yield b
+
+
+def expand_runs(a):
+    """--runs: one run per spec on top of the other args, each into its own subfolder. A spec is "base" or
+    comma-joined overrides, e.g. --runs base te_smooth=5 reg_lambda=10,min_child_weight=5. Without --runs: variants(a)."""
+    if not getattr(a, "runs", None):
+        yield from variants(a)
+        return
+    for spec in a.runs:
+        b = copy.copy(a)
+        if spec != "base":
+            for kv in spec.split(","):
+                k, v = kv.split("=")
+                if not hasattr(a, k):
+                    raise ValueError(f"--runs: unknown argument {k}")
+                setattr(b, k, type(getattr(a, k))(v))
+        for c in variants(b):
+            c.fe_name = c.fe_sub = spec.replace("=", "").replace(",", "_")
+            yield c
 
 
 def run_cv(name: str, fit_predict, args, params: dict):
@@ -315,6 +359,8 @@ def base_args(ap, out: str):
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--out", default=out)
     ap.add_argument("--fe", nargs="+", default=["base"],
-                    help='feature sets to run, each "base" or a "+"-join of te, teall, nbsum, combo, count, orig, flag, origte')
+                    help='feature sets to run, each "base" or a "+"-join of te, teall, nbsum, digit, combo, count, orig, flag, origte')
     ap.add_argument("--depths", type=int, nargs="+", help="tree-depth sweep: one run (and subfolder) per depth")
     ap.add_argument("--te_smooth", type=float, default=20.0, help="target-encoding smoothing strength m")
+    ap.add_argument("--runs", nargs="+", metavar="SPEC",
+                    help='one-at-a-time sweep: "base" or comma-joined ARG=VALUE overrides, one subfolder each')
