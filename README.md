@@ -39,9 +39,10 @@ python ..\get_data.py playground-series-s6e12   # -> C:\kaggle\playground-series
 [s6e12-xgb]  GPU  src/train_xgb.py ─┤
 [s6e12-cat]  GPU  src/train_cat.py ─┼─> [s6e12-blend] CPU  src/blend.py
 [s6e12-mlp]  GPU  src/train_mlp.py ─┤     순위 평균 (고정 가중치 또는 OOF 탐색) -> submission.csv
-[s6e12-glm]  CPU  src/train_glm.py ─┘
+[s6e12-glm]  CPU  src/train_glm.py ─┤
+[s6e12-gentf-a, -b]  GPU  src/train_gentf.py ─┘
 ```
-v6 (현재 제출본) 명령:
+v7 (현재 제출본) 명령:
 ```powershell
 python tools/build_kaggle.py xgb --args "--max_rows 20000" --tag smoke --push   # 빠른 테스트
 python tools/build_kaggle.py lgb --push --args "--lr 0.015 --max_depth 2 --num_leaves 4 --min_child_samples 500 --max_bin 1023 --colsample 0.35 --reg_alpha 1 --reg_lambda 30 --cat_smooth 30 --cat_l2 20 --rounds 30000 --early_stop 400 --fe teall+count+nbsum"
@@ -49,13 +50,16 @@ python tools/build_kaggle.py xgb --push --args "--lr 0.015 --max_depth 3 --min_c
 python tools/build_kaggle.py cat --push --args "--lr 0.015 --depth 4 --l2 10 --border_count 1024 --rounds 40000 --early_stop 400 --fe teall+count+nbsum"
 python tools/build_kaggle.py mlp --push --args "--rounds 12 --early_stop 12 --dropout 0.5 --n_bins 128 --d_num 32 --seeds 5"
 python tools/build_kaggle.py glm --push --args "--sets val+digit --Cs 0.03"
-python tools/build_kaggle.py blend --push --args "--models lgb xgb cat mlp glm --weights glm=0.1"   # 학습 커널이 모두 끝난 뒤
+python tools/build_kaggle.py gentf --tag a --push --args "--orders csv rev"
+python tools/build_kaggle.py gentf --tag b --push --args "--orders rand0 rand1"
+python tools/build_kaggle.py blend --push --args "--models lgb xgb cat mlp glm gentf --weights glm=0.08 gentf=0.2 --bag gentf=gentf-a,gentf-b"   # 학습 커널이 모두 끝난 뒤
 kaggle kernels output kimth1106/s6e12-<m> -p C:\kaggle\playground-series-s6e12\outputs\<m>
 ```
 LightGBM/GLM은 GPU 이득이 없어 CPU 커널(GPU 할당량 안 씀). GPU 커널은 동시에 2개까지라 cat은 xgb가 끝난 뒤 올림.
 `--args` 값이 `--`로 시작하고 공백이 없으면 `--args=--equal`처럼 `=`로 붙여야 함.
 블렌드:
 - `--weights glm=0.1`: 지정한 모델은 고정 가중치, 나머지는 남은 몫을 균등 분배 (v6: glm 0.1, 나머지 0.225씩), 순위 평균
+- `--bag gentf=gentf-a,gentf-b`: 한 모델의 결과가 여러 커널에 나뉘어 있을 때 log-odds를 평균해 멤버 하나로 묶음 (v7)
 - `--equal`: 순위 평균 균등 가중치 (v5)
 - 둘 다 없으면 확률 평균 / 순위 평균 각각 simplex 격자(0.05 -> 0.01)로 탐색
 - 어느 경우든 4-fold로 가중치를 정하고 나머지 1-fold로 평가하는 held-out 점검을 같이 출력
@@ -82,6 +86,8 @@ LightGBM/GLM은 GPU 이득이 없어 CPU 커널(GPU 할당량 안 씀). GPU 커�
 | mlp v3 | 128 bins, d_num 32, dropout 0.5, 12 epoch, seed 5개 | 0.83612 ± 0.00054 | 564초 |
 | glm v1 | val+digit one-hot, C 0.03 | 0.83536 ± 0.00071 | 596초 |
 | **blend v6** | 순위 평균, glm 0.1 / 나머지 4개 0.225씩 | **0.83689** | 블렌드 커널 1분 미만 |
+| gentf (순서 4개) | GPU, 생성형 transformer, 필드 순서 csv / rev / rand0 / rand1 평균 | 0.83597 | 5698초 + 5730초 |
+| **blend v7** | 순위 평균, gentf 0.2 / glm 0.08 / 나머지 4개 0.18씩 | **0.83696** | 블렌드 커널 몇 분 |
 
 v3 = learning rate 비교 결과로 모델별 lr만 바꾼 버전 (커널 version 3, 출력 `outputs\v3\<m>`).
 단일 모델은 올랐지만(lgb +0.0004, xgb +0.0003, cat +0.0001) 세 모델 OOF 상관이 0.995 이상이라 blend는 +0.00003에 그침.
@@ -97,6 +103,9 @@ CV는 실험 결과와 같음(아래 "얕은 트리" 절). blend +0.00042, held-
 v6 = 아래 xgb sweep 결과(lr 0.015)를 GBM 3개 모두에 적용 + xgb digit/TE 100 + mlp v3 + glm (학습 커널 version 5, glm version 1,
 blend 커널 version 6, 출력 `outputs\v6\<m>`). 세 GBM 모두 lr만 낮춰 +0.00009~0.00012.
 blend는 v5 대비 +0.00012, fold별 +0.00007 / +0.00010 / +0.00010 / +0.00017 / +0.00012 (5/5).
+
+v7 = v6 멤버를 그대로 두고(가중치 x0.8) GenTF 0.2 추가 (blend 커널 version 7, 출력 `outputs\v7\blend`).
+v6 대비 +0.00007, fold별 +0.00008 / +0.00005 / +0.00007 / +0.00006 / +0.00009 (5/5). test 순위 상관은 v6와 0.99986.
 
 ## wandb 학습 곡선 (`tools/log_wandb.py`)
 학습 커널은 매 반복의 train/valid logloss·AUC를 `curves_<m>.json`에, 블렌드 커널은 fold별 모델·앙상블 valid 지표를
@@ -239,8 +248,8 @@ GLM (`src/train_glm.py`): 값 one-hot + 표준화한 숫자 열, L2 로지스틱
 - 둘 다 방향은 맞지만(모든 fold에서 개선) 크기가 작음: 합쳐서 +0.00007.
 
 ## MLP (`src/train_mlp.py`, 커널 `s6e12-mlp`)
-숫자형 20개는 PLE(fold 학습 데이터의 분위수 구간 + 1/n_bins 이상 몰린 값은 별도 좁은 구간) -> feature별 linear+ReLU,
-범주형 6개 + 값이 적은 정수 4개(job_level 등)는 embedding -> MLP [512, 256, 128] (BatchNorm, SiLU, dropout 0.15).
+숫자형 17개(bool 1개 포함)는 PLE(fold 학습 데이터의 분위수 구간 + 1/n_bins 이상 몰린 값은 별도 좁은 구간) -> feature별 linear+ReLU,
+나머지 10개(범주형 6개 + job_level처럼 값이 적은 정수 4개)는 embedding -> MLP [512, 256, 128] (BatchNorm, SiLU, dropout 0.15).
 AdamW + one-cycle (peak lr 2e-3), batch 2048, 최대 30 epoch, valid AUC 기준 조기 종료(patience 5).
 
 | 버전 | CV AUC (OOF 전체) | fold 평균 | GBM blend와 상관 | blend 기여 |
@@ -313,6 +322,38 @@ python tools/log_wandb.py --exp xgb-sweep --fe_dir C:\kaggle\playground-series-s
 - 현재 설정이 이미 최적점 근처. 확실한 건 lr을 낮추는 것뿐 -> v6에서 lgb/cat에도 lr 0.015 적용 (둘 다 +0.00009)
 - 좋은 설정 3개(lr 0.015, TE 100, colsample 0.2)의 OOF를 평균하면 단독 0.83672지만 blend는 +0.00002
 
+## GenTF: 데이터 생성 방식을 흉내 낸 모델 (`src/train_gentf.py`, 커널 `s6e12-gentf-a`, `-b`)
+대회 데이터는 GPT-2 계열 텍스트 생성기(GReaT 방식)가 행을 필드 순서대로 써서 만든 것으로 보임. 근거:
+- 원본에 없던 월급 값이 대회 데이터에 새로 나타난 비율이 토큰 분할에 따라 크게 다름: 2+2자리로 나뉘는 값 55%, 1+3자리 값 2.7%
+- 정수 경계에서 이직률이 계단처럼 뜀: 번아웃 4.9 -> 5.0에서 0.237 -> 0.333
+
+모델: 행을 `[attrition, 필드1, ..., 필드27]` 토큰열로 보고 작은 causal transformer(238만 파라미터, d_model 128, 4층)가
+앞의 필드로 다음 필드를 예측. 점수 = log p(필드 | 이직) − log p(필드 | 잔류), 여기에 사전 log-odds를 더해 확률로 바꿈.
+필드 순서마다 네트워크를 따로 학습하고 log-odds를 평균 (공개 노트북에서 고정 순서가 효과가 있다고 보고됨).
+
+| 순서 | fold 0 | fold 1 | fold 2 | fold 3 | fold 4 | CV AUC |
+|---|---|---|---|---|---|---|
+| csv | 0.83264 | 0.83338 | 0.83176 | 0.83406 | 0.83266 | |
+| rev | 0.83423 | 0.83453 | 0.83327 | 0.83471 | 0.83459 | |
+| rand0 | 0.83302 | 0.83309 | 0.83143 | 0.83325 | 0.83215 | |
+| rand1 | 0.83444 | 0.83482 | 0.83340 | 0.83530 | 0.83470 | |
+| csv + rev | 0.83518 | 0.83572 | 0.83427 | 0.83594 | 0.83524 | 0.83526 |
+| rand0 + rand1 | 0.83543 | 0.83549 | 0.83431 | 0.83597 | 0.83526 | 0.83526 |
+| **4개 평균** | | | | | | **0.83597** |
+
+v6 blend와 순위 상관 0.9948. `(1-w)·v6 + w·GenTF` 순위 섞기:
+
+| w | CV AUC | v6 대비 | 좋아진 fold |
+|---|---|---|---|
+| 0.1 | 0.83694 | +0.00005 | 5/5 |
+| **0.2** | **0.83696** | **+0.00007** | 5/5 |
+| 0.3 | 0.83695 | +0.00006 | 5/5 |
+| 0.4 | 0.83691 | +0.00002 | 3/5 |
+| 0.5 | 0.83683 | −0.00006 | 0/5 |
+
+w를 4 fold로 고르고 남은 fold로 평가해도 매번 0.2가 뽑히고 평균 +0.00007.
+순서를 늘릴 때마다 단일 CV가 크게 오르고(2개 0.83526 -> 4개 0.83597) best epoch가 최대치(15) 근처인 경우가 많아, 순서 추가와 더 긴 학습이 다음 후보.
+
 ## 남은 신호 분석 (2026-12-14~16, 로컬, 학습 없음)
 모델이 놓친 부분이 있는지 v5/v6 blend의 OOF로 확인. held-out = 4 fold로 보정값을 맞추고 남은 fold에서 AUC 변화.
 
@@ -335,6 +376,15 @@ python tools/log_wandb.py --exp xgb-sweep --fe_dir C:\kaggle\playground-series-s
 - 1위 URAD 0.84164 (12-16, 제출 10회)는 2위(0.83958)보다 +0.00206, 2~25위 폭(0.00051)의 4배. 방법은 공개되지 않음.
 - 안 해 본 아이디어: GLM의 out-of-fold logit을 xgb `base_margin`으로 쓰기 (보고: +0.00019, 15/15 fold·seed).
 
+### public 점수 급등의 원인 (2026-12-25 확인)
+12-20까지 0.8395 근처이던 공개 노트북이 12-23~24에 0.8447~0.8450으로 뜀. 더 좋은 모델이 아니라 **public 점수로 public 정답을 역추정**한 결과.
+- 방법: `omralinovtllama/s6e12-narwhal-public-super-blend`. 공개된 제출 파일 약 900개와 각각의 public 점수로 행별 이탈 확률을 갱신.
+  사용한 파일 수에 따라 public 47개 0.83949 -> 292개 0.84048 -> 896개 0.84470. 확인한 0.84496~0.84498 노트북 6개가 모두 여기서 파생.
+- `vedant26s/s6e12-0-84-lb-trick-public-up-private-down`: train 데이터로 재현하면 public +0.0040, private −0.0026 (10회 모두 같은 방향).
+  NARWHAL 작성자도 private 약 −0.002~−0.006이라고 경고.
+- private에서 손해일 가능성이 높아 쓰지 않음. 정직한 방법의 최고치는 공개 OOF stacking CV 약 0.8378~0.8379.
+- 상위 팀(0.8451 이상)은 방법을 공개하지 않아 같은 방식인지는 추정.
+
 ## 제출 기록
 | 날짜 | 제출 | CV AUC | Public LB | 순위 (당시) |
 |---|---|---|---|---|
@@ -343,6 +393,7 @@ python tools/log_wandb.py --exp xgb-sweep --fe_dir C:\kaggle\playground-series-s
 | 2026-12-08 | blend v4 (v3 GBM + mlp v2, xgb 0.22 / cat 0.38 / mlp 0.40) | 0.83635 | 0.83748 | 550 / 1079, 동점 5팀 (1위 0.83945, 상위 10% 0.8389) |
 | 2026-12-12 | blend v5 (얕은 lgb/xgb/cat + teall+count+nbsum, mlp v2, 순위 균등 평균) | 0.83677 | 0.83820 | 586 / 1543, 동점 9팀 (1위 0.83945, 상위 10% 0.83896) |
 | 2026-12-16 | blend v6 (GBM lr 0.015, xgb digit+TE 100, mlp v3, glm 0.1) | 0.83689 | 0.83840 | 677 / 1921, 동점 7팀 (1위 0.84164, 상위 10% 0.83899) |
+| 2026-12-28 | blend v7 (v6 멤버 x0.8 + GenTF 순서 4개 0.2) | 0.83696 | 0.83850 | 1160 / 3131, 동점 8팀 (1위 0.84755, 상위 10% 0.83922) |
 
 ## 제출
 ```powershell

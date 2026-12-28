@@ -4,6 +4,7 @@
     python src/blend.py --models lgb cat
     python src/blend.py --equal                  # plain rank average, no weight search
     python src/blend.py --models lgb xgb cat mlp glm --weights glm=0.1   # fixed weight for glm, rest share 0.9 equally
+    python src/blend.py --models lgb xgb cat mlp glm gentf --weights glm=0.08 gentf=0.2 --bag gentf=gentf-a,gentf-b   # v7
 Inputs: oof_<m>.csv / test_<m>.csv for each model
     Kaggle: anywhere under /kaggle/input (outputs of the training kernels, via kernel_sources)
     local : C:\\kaggle\\<comp>\\outputs\\<m>\\
@@ -26,13 +27,36 @@ from common import ID, LOCAL_ROOT, ON_KAGGLE, TARGET, out_dir  # >>> local only
 # >>> inline common
 
 
-def find(fname: str, model: str) -> Path:
+def find(fname: str, model: str, source: str = "") -> Path:
+    """source: read the file of one specific run (kernel s6e12-<source>, locally outputs/<source>)."""
+    if ON_KAGGLE and source:
+        hits = [p for p in Path("/kaggle/input").rglob(fname) if f"s6e12-{source}" in p.parts]
+        assert len(hits) == 1, f"{fname} of s6e12-{source}: expected 1 file, found {hits}"
+        return hits[0]
+    if source:
+        return LOCAL_ROOT / "outputs" / source / fname
     if ON_KAGGLE:
         hits = sorted(Path("/kaggle/input").rglob(fname), key=lambda p: len(str(p)))
         if not hits:
             raise FileNotFoundError(f"{fname} not found under /kaggle/input (is the {model} kernel attached?)")
         return hits[0]
     return LOCAL_ROOT / "outputs" / model / fname
+
+
+def load(kind: str, model: str, sources: list[str]) -> pd.DataFrame:
+    """oof_/test_ file of a model; with several sources, their predictions averaged in log-odds."""
+    paths = [find(f"{kind}_{model}.csv", model, s) for s in sources or [""]]
+    d = pd.read_csv(paths[0])
+    if len(paths) > 1:
+        z = 0.0
+        for p in paths:
+            e = pd.read_csv(p)
+            assert e[ID].equals(d[ID]) and ("fold" not in d or e["fold"].equals(d["fold"])), f"{p}: rows or folds differ"
+            q = e["pred"].clip(1e-7, 1 - 1e-7)
+            z = z + np.log(q / (1 - q)) / len(paths)
+        d["pred"] = 1 / (1 + np.exp(-z))
+    print(f"  {model} {kind}: {len(d)} rows from {[str(p) for p in paths]}")
+    return d.rename(columns={"pred": model})
 
 
 def simplex(n: int, steps: int):
@@ -87,13 +111,15 @@ def main():
                          "about equally strong)")
     ap.add_argument("--weights", nargs="+", metavar="MODEL=W", default=[],
                     help="fixed rank-average weights for these models; the other models share the rest equally")
+    ap.add_argument("--bag", nargs="+", metavar="MODEL=RUN,RUN", default=[],
+                    help="average these runs of a model (log-odds) into one member, e.g. gentf=gentf-a,gentf-b")
     a = ap.parse_args()
+    bag = {k: v.split(",") for k, v in (x.split("=") for x in a.bag)}
+    assert set(bag) <= set(a.models), bag
 
     oof, test = None, None
     for m in a.models:
-        o = pd.read_csv(find(f"oof_{m}.csv", m)).rename(columns={"pred": m})
-        t = pd.read_csv(find(f"test_{m}.csv", m)).rename(columns={"pred": m})
-        print(f"  {m}: {find(f'oof_{m}.csv', m)}  ({len(o)} oof, {len(t)} test rows)")
+        o, t = load("oof", m, bag.get(m, [])), load("test", m, bag.get(m, []))
         if oof is None:
             oof, test = o, t
             continue

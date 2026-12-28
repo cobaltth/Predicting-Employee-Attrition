@@ -8,7 +8,8 @@ kernel push uploads exactly one code file, so src/common.py is inlined into the 
     python tools/build_kaggle.py xgb --push        # GPU
     python tools/build_kaggle.py cat --push        # GPU
     python tools/build_kaggle.py glm --push        # CPU, one-hot logistic regression
-    python tools/build_kaggle.py blend --push      # mounts the training kernels' outputs (lgb xgb cat mlp glm)
+    python tools/build_kaggle.py gentf --push      # GPU, target-first generative field-token transformer
+    python tools/build_kaggle.py blend --push      # mounts the training kernels' outputs (lgb xgb cat mlp glm gentf-a gentf-b)
 """
 import argparse
 import json
@@ -28,9 +29,11 @@ JOBS = {
     "cat": {"src": "src/train_cat.py", "slug": "s6e12-cat{tag}", "gpu": True, "internet": False},
     "mlp": {"src": "src/train_mlp.py", "slug": "s6e12-mlp{tag}", "gpu": True, "internet": False},
     "glm": {"src": "src/train_glm.py", "slug": "s6e12-glm{tag}", "gpu": False, "internet": False},
+    "gentf": {"src": "src/train_gentf.py", "slug": "s6e12-gentf{tag}", "gpu": True, "internet": False},
     # reads oof_/test_ files of the full training runs (not the -smoke ones)
     "blend": {"src": "src/blend.py", "slug": "s6e12-blend{tag}", "gpu": False, "internet": False,
-              "kernels": ["s6e12-lgb", "s6e12-xgb", "s6e12-cat", "s6e12-mlp", "s6e12-glm"]},
+              "kernels": ["s6e12-lgb", "s6e12-xgb", "s6e12-cat", "s6e12-mlp", "s6e12-glm",
+                          "s6e12-gentf-a", "s6e12-gentf-b"]},
 }
 
 
