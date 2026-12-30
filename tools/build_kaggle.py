@@ -12,6 +12,7 @@ kernel push uploads exactly one code file, so src/common.py is inlined into the 
     python tools/build_kaggle.py realmlp --push    # GPU + internet (pytabkit), RealMLP with digit/integer-part tokens
     python tools/build_kaggle.py blend --push      # mounts the training kernels' outputs (lgb xgb cat mlp glm gentf-a gentf-b realmlp)
     python tools/build_kaggle.py stack --push      # CPU, nested stack of public OOFs (Super-Bank dataset) + our members
+    python tools/build_kaggle.py mix --push --args=--mix   # CPU, finished stack + a larger GPT-2 share (experiment)
 """
 import argparse
 import json
@@ -44,6 +45,10 @@ JOBS = {
                           "s6e12-gentf-a", "s6e12-gentf-b"],
               "datasets": ["dariushafshar/s6e12-oof-super-bank", "vedant26s/s6e12-gpt2-fixed-order-oof",
                            "next2060/s6e12-oof-judge"]},
+    # finished stack + a larger GPT-2 share: run with --args=--mix
+    "mix": {"src": "src/stack.py", "slug": "s6e12-stack-mix{tag}", "gpu": False, "internet": False,
+            "kernels": ["s6e12-stack", "s6e12-realmlp"],
+            "datasets": ["vedant26s/s6e12-gpt2-fixed-order-oof", "next2060/s6e12-oof-judge"]},
 }
 
 

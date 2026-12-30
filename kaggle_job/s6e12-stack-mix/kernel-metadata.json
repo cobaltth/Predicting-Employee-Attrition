@@ -1,0 +1,21 @@
+{
+  "id": "kimth1106/s6e12-stack-mix",
+  "title": "s6e12-stack-mix",
+  "code_file": "stack.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_internet": false,
+  "competition_sources": [
+    "playground-series-s6e12"
+  ],
+  "kernel_sources": [
+    "kimth1106/s6e12-stack",
+    "kimth1106/s6e12-realmlp"
+  ],
+  "dataset_sources": [
+    "vedant26s/s6e12-gpt2-fixed-order-oof",
+    "next2060/s6e12-oof-judge"
+  ]
+}

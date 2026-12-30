@@ -1,6 +1,7 @@
 """Nested logistic stack of public OOF predictions + our own members, with leak checks (Kaggle CPU kernel).
 
     python src/stack.py                 # Kaggle: OOF Super-Bank dataset + our training kernels attached
+    python src/stack.py --mix           # Kaggle: finished strict stack + a larger GPT-2 share (see mix)
     python src/stack.py --no_bank       # our members only (quick check; the only mode that runs locally)
 
 Public predictions: Dariush Afshar, "S6E12 OOF Super-Bank" (dariushafshar/s6e12-oof-super-bank, CC BY 4.0) and the
@@ -191,13 +192,75 @@ def nested(X, T, y, fold, Cs):
                                 "inner_auc": dict(zip(map(str, Cs), mean_inner.round(6).tolist()))}
 
 
+def mix():
+    """Finished strict stack + g * direction, the share g picked on 4 folds and scored on the 5th.
+
+    Idea from dennis6886's public notebook (s6e12-attrition-oof-ensemble-lab): the L2 penalty of the big stack shrinks
+    its few GPT-2 members too much. Main variant, fixed before any result: gpt2. Submission = main variant.
+      gpt2          mean of the two fixed-order GPT-2 scores
+      realmlp       our RealMLP (not a member of the stack)
+      gpt2+realmlp  both, each with its own share
+    """
+    o = pd.read_csv(own_file("stack", "oof_stack.csv"))
+    t = pd.read_csv(own_file("stack", "test_stack.csv"))
+    y, fold = o[TARGET].to_numpy(), o["fold"].to_numpy()
+    folds = [fold == k for k in range(5)]
+    r, rt = (pd.read_csv(own_file("realmlp", f"{k}_realmlp.csv")).set_index(ID).loc[d[ID]] for k, d in (("oof", o), ("test", t)))
+    assert (r["fold"].to_numpy() == fold).all()
+    names, Oe, Te = load_extra(fold, len(t))
+    g = [names.index("vedant26s_gpt2"), names.index("next2060_gpt2_own")]
+    S, St = o["strict"].to_numpy(), t["strict"].to_numpy()
+
+    def scaled(a, b):  # to the stack's mean and sd on the OOF rows
+        m, s = a.mean(), a.std()
+        return (a - m) / s * S.std() + S.mean(), (b - m) / s * S.std() + S.mean()
+
+    D = {"gpt2": scaled(Oe[g].astype(np.float64).mean(0), Te[g].astype(np.float64).mean(0)),
+         "realmlp": scaled(logit(r["pred"]), logit(rt["pred"]))}
+    base = np.array([auc(y[f], S[f]) for f in folds])
+    log(f"strict stack {auc(y, S):.5f}; " + "  ".join(f"{k} {auc(y, d[0]):.5f}" for k, d in D.items()))
+    steps = np.round(np.arange(0, 0.41, 0.04), 2)
+    grids = {"gpt2": [(a, 0.0) for a in steps], "realmlp": [(0.0, b) for b in steps],
+             "gpt2+realmlp": [(a, b) for a in steps[:9] for b in steps[:6]]}
+    rep, main_v = {"base": base.tolist()}, "gpt2"
+
+    def blend(w, i):
+        return (1 - w[0] - w[1]) * (S, St)[i] + w[0] * D["gpt2"][i] + w[1] * D["realmlp"][i]
+
+    for v, grid in grids.items():
+        A = np.array([[auc(y[f], z[f]) for f in folds] for z in (blend(w, 0) for w in grid)])
+        pick = [int(np.argmax(np.delete(A, k, 1).mean(1))) for k in range(5)]
+        held = np.array([A[pick[k], k] for k in range(5)]) - base
+        w = grid[int(np.argmax(A.mean(1)))]
+        z, zt = blend(w, 0), blend(w, 1)
+        rep[v] = {"grid": [list(map(float, x)) for x in grid], "gain": (A.mean(1) - base.mean()).tolist(),
+                  "held_out": held.tolist(), "picks": [list(map(float, grid[i])) for i in pick], "w": list(map(float, w)),
+                  "auc": auc(y, z), "self_auc_change_oof": self_auc(z) - self_auc(S),
+                  "self_auc_change_test": self_auc(zt) - self_auc(St)}
+        log(f"[{v}] held-out vs stack " + " ".join(f"{x:+.6f}" for x in held) + f" (mean {held.mean():+.6f})  picks "
+            f"{[tuple(map(float, grid[i])) for i in pick]}  all-fold best {tuple(map(float, w))}: OOF AUC {auc(y, z):.5f}")
+        if len(grid) == len(steps):
+            log("   gain by share: " + "  ".join(f"{s:.2f} {x:+.6f}" for s, x in zip(steps, A.mean(1) - base.mean())))
+        log(f"   spearman with the stack: OOF {np.corrcoef(rank(z), rank(S))[0, 1]:.5f}, "
+            f"test {np.corrcoef(rank(zt), rank(St))[0, 1]:.5f}")
+    w = rep[main_v]["w"]
+    d = out_dir("stack-mix")
+    pd.DataFrame({ID: o[ID], TARGET: y, "fold": fold, "strict": S, "mix": blend(w, 0)}).to_csv(d / "oof_mix.csv", index=False)
+    pd.DataFrame({ID: t[ID], TARGET: sigmoid(blend(w, 1))}).to_csv(d / "submission.csv", index=False)
+    (d / "mix_report.json").write_text(json.dumps(rep, indent=2))
+    log(f"submission.csv = {main_v} {w}; saved -> {d}")
+
+
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--mix", action="store_true", help="only add a GPT-2 share to the finished strict stack")
     ap.add_argument("--no_bank", action="store_true")
     ap.add_argument("--Cs", nargs="+", type=float, default=[3e-3, 1e-2])
     ap.add_argument("--flag_z", type=float, default=4.0, help="robust z of the member check above which it is dropped")
     ap.add_argument("--variants", nargs="+", help="member sets to fit (default: all); strict is the one submitted")
     a = ap.parse_args()
+    if a.mix:
+        return mix()
 
     tr = pd.read_csv(data_dir() / "train.csv", usecols=[ID, TARGET])
     te_id = pd.read_csv(data_dir() / "test.csv", usecols=[ID])[ID].to_numpy()
