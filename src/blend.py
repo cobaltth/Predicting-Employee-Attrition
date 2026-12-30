@@ -5,6 +5,8 @@
     python src/blend.py --equal                  # plain rank average, no weight search
     python src/blend.py --models lgb xgb cat mlp glm --weights glm=0.1   # fixed weight for glm, rest share 0.9 equally
     python src/blend.py --models lgb xgb cat mlp glm gentf --weights glm=0.08 gentf=0.2 --bag gentf=gentf-a,gentf-b   # v7
+    # v8 = 0.6 * v7 + 0.4 * RealMLP:
+    python src/blend.py --models lgb xgb cat mlp glm gentf realmlp --weights glm=0.048 gentf=0.12 realmlp=0.4 --bag gentf=gentf-a,gentf-b
 Inputs: oof_<m>.csv / test_<m>.csv for each model
     Kaggle: anywhere under /kaggle/input (outputs of the training kernels, via kernel_sources)
     local : C:\\kaggle\\<comp>\\outputs\\<m>\\

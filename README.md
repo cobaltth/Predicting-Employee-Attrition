@@ -40,9 +40,14 @@ python ..\get_data.py playground-series-s6e12   # -> C:\kaggle\playground-series
 [s6e12-cat]  GPU  src/train_cat.py ─┼─> [s6e12-blend] CPU  src/blend.py
 [s6e12-mlp]  GPU  src/train_mlp.py ─┤     순위 평균 (고정 가중치 또는 OOF 탐색) -> submission.csv
 [s6e12-glm]  CPU  src/train_glm.py ─┤
-[s6e12-gentf-a, -b]  GPU  src/train_gentf.py ─┘
+[s6e12-gentf-a, -b]  GPU  src/train_gentf.py ─┤
+[s6e12-realmlp]  GPU  src/train_realmlp.py ─┘
+
+[s6e12-stack]  CPU  src/stack.py   공개 OOF 데이터셋 3개 + 위 멤버(realmlp 제외) -> nested logistic stack
 ```
-v7 (현재 제출본) 명령:
+최종 제출 후보 2개: **stack v2**(공개 OOF 사용)와 **v8**(직접 학습한 모델만).
+
+v8 명령:
 ```powershell
 python tools/build_kaggle.py xgb --args "--max_rows 20000" --tag smoke --push   # 빠른 테스트
 python tools/build_kaggle.py lgb --push --args "--lr 0.015 --max_depth 2 --num_leaves 4 --min_child_samples 500 --max_bin 1023 --colsample 0.35 --reg_alpha 1 --reg_lambda 30 --cat_smooth 30 --cat_l2 20 --rounds 30000 --early_stop 400 --fe teall+count+nbsum"
@@ -52,7 +57,9 @@ python tools/build_kaggle.py mlp --push --args "--rounds 12 --early_stop 12 --dr
 python tools/build_kaggle.py glm --push --args "--sets val+digit --Cs 0.03"
 python tools/build_kaggle.py gentf --tag a --push --args "--orders csv rev"
 python tools/build_kaggle.py gentf --tag b --push --args "--orders rand0 rand1"
-python tools/build_kaggle.py blend --push --args "--models lgb xgb cat mlp glm gentf --weights glm=0.08 gentf=0.2 --bag gentf=gentf-a,gentf-b"   # 학습 커널이 모두 끝난 뒤
+python tools/build_kaggle.py realmlp --push --args "--feat all --seeds 3"
+python tools/build_kaggle.py blend --push --args "--models lgb xgb cat mlp glm gentf realmlp --weights glm=0.048 gentf=0.12 realmlp=0.4 --bag gentf=gentf-a,gentf-b"   # 학습 커널이 모두 끝난 뒤
+python tools/build_kaggle.py stack --push --args "--variants strict"   # stack v2
 kaggle kernels output kimth1106/s6e12-<m> -p C:\kaggle\playground-series-s6e12\outputs\<m>
 ```
 LightGBM/GLM은 GPU 이득이 없어 CPU 커널(GPU 할당량 안 씀). GPU 커널은 동시에 2개까지라 cat은 xgb가 끝난 뒤 올림.
@@ -88,6 +95,10 @@ LightGBM/GLM은 GPU 이득이 없어 CPU 커널(GPU 할당량 안 씀). GPU 커�
 | **blend v6** | 순위 평균, glm 0.1 / 나머지 4개 0.225씩 | **0.83689** | 블렌드 커널 1분 미만 |
 | gentf (순서 4개) | GPU, 생성형 transformer, 필드 순서 csv / rev / rand0 / rand1 평균 | 0.83597 | 5698초 + 5730초 |
 | **blend v7** | 순위 평균, gentf 0.2 / glm 0.08 / 나머지 4개 0.18씩 | **0.83696** | 블렌드 커널 몇 분 |
+| realmlp | GPU, pytabkit RealMLP, 정수부·자릿수 인코딩 125열, 3 epoch, seed 3개 | 0.83686 (단일 모델 최고) | 1449초 |
+| **blend v8** | 순위 평균, realmlp 0.4 / gentf 0.12 / glm 0.048 / 나머지 4개 0.108씩 | **0.83713** | 블렌드 커널 몇 분 |
+| stack v1 | 공개 OOF + 우리 멤버 384개, nested L2 로지스틱 회귀 | 0.83788 (약간 부풀려진 값, 아래 참고) | |
+| **stack v2 (strict)** | 의심 멤버와 10-fold 멤버를 빼고 GPT-2 계열 5개 추가, 370개 | **0.83781** | CPU 약 19분 |
 
 v3 = learning rate 비교 결과로 모델별 lr만 바꾼 버전 (커널 version 3, 출력 `outputs\v3\<m>`).
 단일 모델은 올랐지만(lgb +0.0004, xgb +0.0003, cat +0.0001) 세 모델 OOF 상관이 0.995 이상이라 blend는 +0.00003에 그침.
@@ -106,6 +117,9 @@ blend는 v5 대비 +0.00012, fold별 +0.00007 / +0.00010 / +0.00010 / +0.00017 /
 
 v7 = v6 멤버를 그대로 두고(가중치 x0.8) GenTF 0.2 추가 (blend 커널 version 7, 출력 `outputs\v7\blend`).
 v6 대비 +0.00007, fold별 +0.00008 / +0.00005 / +0.00007 / +0.00006 / +0.00009 (5/5). test 순위 상관은 v6와 0.99986.
+
+v8 = 0.6 × v7 + 0.4 × RealMLP (blend 커널 version 8, 출력 `outputs\v8\blend`).
+v7 대비 fold별 +0.00016 / +0.00013 / +0.00024 / +0.00016 / +0.00014 (5/5). test 순위 상관은 v7과 0.9996.
 
 ## wandb 학습 곡선 (`tools/log_wandb.py`)
 학습 커널은 매 반복의 train/valid logloss·AUC를 `curves_<m>.json`에, 블렌드 커널은 fold별 모델·앙상블 valid 지표를
@@ -354,6 +368,55 @@ v6 blend와 순위 상관 0.9948. `(1-w)·v6 + w·GenTF` 순위 섞기:
 w를 4 fold로 고르고 남은 fold로 평가해도 매번 0.2가 뽑히고 평균 +0.00007.
 순서를 늘릴 때마다 단일 CV가 크게 오르고(2개 0.83526 -> 4개 0.83597) best epoch가 최대치(15) 근처인 경우가 많아, 순서 추가와 더 긴 학습이 다음 후보.
 
+## RealMLP (2026-12-30, `src/train_realmlp.py`, 커널 `s6e12-realmlp`, fold 0 비교는 `-f0`)
+pytabkit의 RealMLP에 숫자를 쪼갠 입력을 넣은 모델. 이 데이터는 정수 경계에서 이직률이 뛰므로 정수부를 범주로 주면 바로 배울 수 있음.
+- 모델 설정과 `recipe` 입력은 yekenot의 공개 노트북(`yekenot/ps-s6-e12-realmlp-pytabkit`)을 따름
+- `all`에 추가한 키는 dailyline의 글(discussion 773780)과 next2060의 소수 첫째 자리 키를 참고
+```powershell
+python tools/build_kaggle.py realmlp --tag f0 --push --args "--feat recipe all --only_fold 0"
+```
+
+| fold 0 | AUC | mlp v3 대비 |
+|---|---|---|
+| mlp v3 | 0.83629 | |
+| xgb v6 | 0.83667 | +0.00038 |
+| RealMLP `recipe`: 정수부 범주, 월급 350구간, WLB 잔차, 값별·정수부 TE (89열) | 0.83687 | +0.00058 |
+| RealMLP `all`: recipe + 소수 첫째 자리, 월급 백 단위·끝 3자리, 자릿수 TE (125열) | 0.83689 | +0.00060 |
+
+- 이득은 RealMLP 구조와 recipe 입력에서 나오고, 추가 키의 효과는 +0.00002로 거의 없음 (구조와 입력의 몫은 따로 재지 않음)
+- 5-fold (`all`, seed 3개): **0.83686**, fold별 0.83692 / 0.83715 / 0.83604 / 0.83756 / 0.83666
+
+`(1-w)·v7 + w·RealMLP` 순위 섞기 (fold 평균):
+
+| w | 0.1 | 0.2 | 0.3 | **0.4** | 0.5 | 0.6 | 0.7 |
+|---|---|---|---|---|---|---|---|
+| v7 대비 | +0.00007 | +0.00012 | +0.00015 | **+0.00017** | +0.00016 | +0.00014 | +0.00011 |
+
+w를 4 fold로 고르고 남은 fold로 평가해도 매번 0.4가 뽑히고 평균 +0.00017 (5/5). mlp v3를 빼고 섞어도 +0.00016으로 비슷해서 그대로 둠.
+
+## 공개 OOF stacking (2026-12-30, `src/stack.py`, 커널 `s6e12-stack`)
+같은 5-fold로 만들어진 공개 OOF와 우리 멤버 7개(v7 구성)를 표준화한 logit으로 바꿔 L2 로지스틱 회귀로 합침.
+C는 바깥 fold마다 나머지 4 fold 안에서만 고름(nested). public 점수는 어디에도 쓰지 않음.
+
+사용한 공개 데이터:
+- [S6E12 OOF Super-Bank](https://www.kaggle.com/datasets/dariushafshar/s6e12-oof-super-bank) (Dariush Afshar, CC BY 4.0): 멤버 393개, 원작자 29명은 데이터셋의 `members.csv`에 있음
+- [S6E12 GPT-2 fixed order OOF](https://www.kaggle.com/datasets/vedant26s/s6e12-gpt2-fixed-order-oof) (vedant26s, CC BY 4.0)
+- [S6E12 OOF Judge](https://www.kaggle.com/datasets/next2060/s6e12-oof-judge) (Takehiro Yasuda, Apache 2.0): GPT-2 2개, GenTF 2개
+
+| 조합 | 멤버 수 | nested CV | v7 대비 (fold 평균) | public |
+|---|---|---|---|---|
+| ours | 7 | 0.83699 | +0.00003 | |
+| stack v1: 전부에서 점검에 걸린 16개 제외 | 384 | 0.83788 | +0.00093 | 0.83878 |
+| no_atar: amanatar 멤버 27개 제외 | 373 | 0.83778 | +0.00082 | |
+| plus_gpt2: no_atar + GPT-2 계열 5개 | 378 | 0.83783 | +0.00087 | |
+| **strict (stack v2)**: plus_gpt2에서 10-fold 멤버 8개 제외 | 370 | **0.83781** | +0.00085 (5/5) | **0.83888** |
+
+- amanatar 멤버는 CV만 올리고 public은 내린다는 보고가 참가자 두 명에게서 있었고, v1의 제작자별 점검에서도 혼자 튐(빼면 −0.00012) -> 제외
+- 10-fold로 학습한 멤버는 5-fold stack의 CV를 부풀리므로 제외. 제출할 조합(strict)은 결과를 보기 전에 정함
+- 제외 후 CV는 −0.00007, public은 +0.00010: 이전 CV가 조금 부풀려져 있었다는 추측과 맞지만 차이가 작아 확정은 아님
+- v2에서는 제작자 한 명을 빼도 가장 큰 변화가 −0.00004. v7과 섞는 것은 도움이 안 됨 (stack 비중 1.0이 최고)
+- v2 멤버에는 이후에 만든 우리 RealMLP가 들어 있지 않음 (공개 RealMLP는 약 30개 포함)
+
 ## 남은 신호 분석 (2026-12-14~16, 로컬, 학습 없음)
 모델이 놓친 부분이 있는지 v5/v6 blend의 OOF로 확인. held-out = 4 fold로 보정값을 맞추고 남은 fold에서 AUC 변화.
 
@@ -394,6 +457,9 @@ w를 4 fold로 고르고 남은 fold로 평가해도 매번 0.2가 뽑히고 평
 | 2026-12-12 | blend v5 (얕은 lgb/xgb/cat + teall+count+nbsum, mlp v2, 순위 균등 평균) | 0.83677 | 0.83820 | 586 / 1543, 동점 9팀 (1위 0.83945, 상위 10% 0.83896) |
 | 2026-12-16 | blend v6 (GBM lr 0.015, xgb digit+TE 100, mlp v3, glm 0.1) | 0.83689 | 0.83840 | 677 / 1921, 동점 7팀 (1위 0.84164, 상위 10% 0.83899) |
 | 2026-12-28 | blend v7 (v6 멤버 x0.8 + GenTF 순서 4개 0.2) | 0.83696 | 0.83850 | 1160 / 3131, 동점 8팀 (1위 0.84755, 상위 10% 0.83922) |
+| 2026-12-30 | stack v1 (공개 OOF + 우리 멤버 384개) | 0.83788 | 0.83878 | 1005 / 3315, 동점 15팀 (1위 0.8481, 상위 10% 0.83937) |
+| 2026-12-30 | **stack v2 (strict, 370개)** | 0.83781 | **0.83888** | 787 / 3324, 동점 30팀 (1위 0.8481, 상위 10% 0.83949) |
+| 2026-12-30 | **blend v8 (v7 x0.6 + RealMLP 0.4)** | 0.83713 | 0.83866 | (최고점은 stack v2) |
 
 ## 제출
 ```powershell

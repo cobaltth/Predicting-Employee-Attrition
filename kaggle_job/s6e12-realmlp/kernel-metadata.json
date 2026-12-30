@@ -1,0 +1,17 @@
+{
+  "id": "kimth1106/s6e12-realmlp",
+  "title": "s6e12-realmlp",
+  "code_file": "train_realmlp.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "competition_sources": [
+    "playground-series-s6e12"
+  ],
+  "kernel_sources": [],
+  "dataset_sources": [
+    "uditjain13/employee-attrition-and-hr-analytics-2026"
+  ]
+}

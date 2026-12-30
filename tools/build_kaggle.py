@@ -9,7 +9,9 @@ kernel push uploads exactly one code file, so src/common.py is inlined into the 
     python tools/build_kaggle.py cat --push        # GPU
     python tools/build_kaggle.py glm --push        # CPU, one-hot logistic regression
     python tools/build_kaggle.py gentf --push      # GPU, target-first generative field-token transformer
-    python tools/build_kaggle.py blend --push      # mounts the training kernels' outputs (lgb xgb cat mlp glm gentf-a gentf-b)
+    python tools/build_kaggle.py realmlp --push    # GPU + internet (pytabkit), RealMLP with digit/integer-part tokens
+    python tools/build_kaggle.py blend --push      # mounts the training kernels' outputs (lgb xgb cat mlp glm gentf-a gentf-b realmlp)
+    python tools/build_kaggle.py stack --push      # CPU, nested stack of public OOFs (Super-Bank dataset) + our members
 """
 import argparse
 import json
@@ -29,11 +31,19 @@ JOBS = {
     "cat": {"src": "src/train_cat.py", "slug": "s6e12-cat{tag}", "gpu": True, "internet": False},
     "mlp": {"src": "src/train_mlp.py", "slug": "s6e12-mlp{tag}", "gpu": True, "internet": False},
     "glm": {"src": "src/train_glm.py", "slug": "s6e12-glm{tag}", "gpu": False, "internet": False},
+    # internet: pip install pytabkit
+    "realmlp": {"src": "src/train_realmlp.py", "slug": "s6e12-realmlp{tag}", "gpu": True, "internet": True},
     "gentf": {"src": "src/train_gentf.py", "slug": "s6e12-gentf{tag}", "gpu": True, "internet": False},
     # reads oof_/test_ files of the full training runs (not the -smoke ones)
     "blend": {"src": "src/blend.py", "slug": "s6e12-blend{tag}", "gpu": False, "internet": False,
               "kernels": ["s6e12-lgb", "s6e12-xgb", "s6e12-cat", "s6e12-mlp", "s6e12-glm",
-                          "s6e12-gentf-a", "s6e12-gentf-b"]},
+                          "s6e12-gentf-a", "s6e12-gentf-b", "s6e12-realmlp"], "datasets": []},
+    # nested logistic stack of public OOF predictions + our members
+    "stack": {"src": "src/stack.py", "slug": "s6e12-stack{tag}", "gpu": False, "internet": False,
+              "kernels": ["s6e12-lgb", "s6e12-xgb", "s6e12-cat", "s6e12-mlp", "s6e12-glm",
+                          "s6e12-gentf-a", "s6e12-gentf-b"],
+              "datasets": ["dariushafshar/s6e12-oof-super-bank", "vedant26s/s6e12-gpt2-fixed-order-oof",
+                           "next2060/s6e12-oof-judge"]},
 }
 
 
@@ -79,7 +89,7 @@ def build(job: str, extra_args: str, tag: str = "", cpu: bool = False) -> Path:
         "competition_sources": [COMP],
         "kernel_sources": [f"{user}/{k}" for k in spec.get("kernels", [])],
         # the original dataset (used by --fe orig/origte); attached to every training kernel, read only on demand
-        "dataset_sources": [] if job == "blend" else ["uditjain13/employee-attrition-and-hr-analytics-2026"],
+        "dataset_sources": spec.get("datasets", ["uditjain13/employee-attrition-and-hr-analytics-2026"]),
     }
     (out_dir / "kernel-metadata.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     compile((out_dir / code_file).read_text(encoding="utf-8"), code_file, "exec")  # syntax check
